@@ -1,72 +1,98 @@
 <script lang="ts">
 	let {data} = $props();
 
-	const GITHUB = 'https://github.com/Tyrenn';
+	const REPO = 'https://github.com/Tyrenn/helice';
+	const INDEX = 'https://tyrenn.github.io/';
+	const SPONSOR = 'https://github.com/sponsors/Tyrenn';
+
+	const ways = [
+		{
+			title : 'Report a bug',
+			text : 'A query that builds the wrong SQL, or a type that rejects valid code ? An issue with the schema and the call is the most useful help.',
+			href : `${REPO}/issues/new`,
+			label : 'Open an issue'
+		},
+		{
+			title : 'Suggest a feature',
+			text : 'A missing clause, a rough syntax, a PostgreSQL feature Hélice does not cover yet : describe it in an issue before writing code.',
+			href : `${REPO}/issues`,
+			label : 'Browse issues'
+		},
+		{
+			title : 'Improve the docs',
+			text : 'This site is built from the README and the documentation folder. A typo fix or a clearer example is a welcome pull request.',
+			href : `${REPO}/tree/main/documentation`,
+			label : 'documentation/'
+		}
+	];
+
+	const layout = [
+		{path : 'packages/helice', text : 'The query builder, with its tests that double as examples'},
+		{path : 'apps/site', text : 'This site and its playground'},
+		{path : 'documentation', text : 'The reference of each query type, rendered in the docs'}
+	];
 </script>
 
 <svelte:head>
 	<title>About : Hélice</title>
-	<meta name="description" content="Hélice is developed and maintained by Guillaume Vailland. How to contribute, and Mousse, a typed Node.js web framework." />
+	<meta name="description" content="Hélice is open source and maintained on a volunteer basis. How to sponsor it, report bugs, suggest features, improve the docs and contribute code." />
 </svelte:head>
 
 <main class="page">
 	<h1>About</h1>
 	<p class="lead">
-		Hello there ! I'm <a href="https://www.linkedin.com/in/guillaume-vailland-136408125/">Guillaume Vailland</a> (Tyren), a humble typescript developer from Nantes, France.
-	</p>
-	<p class="lead">
-		I really do enjoy SQL and its vocabulary : with Hélice, I only intend to ease query writing, not to replace SQL. I develop and maintain it
-		on my own as a key package across my work, so support and contributions are very welcome.
-	</p>
-	<p class="lead">
-		“Hélice”, pronounced <em>ay-lees</em>, is French for mechanical propeller, which looks a bit like a <em>q</em> and a <em>b</em> of
-		<em>query builder</em> stacked on top of each other.
+		Hélice is an open source, MIT licensed project, maintained on a volunteer basis. It only intends to ease query writing, not to
+		replace SQL : its vocabulary stays close to the one of PostgreSQL. Every bug report, idea and pull request helps it grow.
 	</p>
 
-	<h2 class="more">My other work</h2>
-	<section>
-		<div class="title">
-			<!-- The bubbles of Mousse's own logo -->
-			<svg viewBox="90 57 103 95" width="40" height="37" aria-hidden="true">
-				<circle cx="124.423" cy="105.239" r="33.669" fill="#0e9fff" />
-				<path d="M111.841,78.449l8.28,1.008c-9.114,5.788 -18.439,14.986 -19.769,29.44c-0.894,-13.304 4.721,-23.333 11.488,-30.449Z" fill="#fff" />
-				<circle cx="141.275" cy="74.384" r="16.852" fill="#b6e2ff" />
-				<path d="M134.977,60.975l4.144,0.505c-4.562,2.897 -9.229,7.501 -9.894,14.735c-0.448,-6.659 2.363,-11.678 5.75,-15.24Z" fill="#fff" />
-				<circle cx="167.748" cy="91.235" r="24.269" fill="#80ccff" />
-				<path d="M158.678,71.925l5.969,0.727c-6.57,4.172 -13.291,10.802 -14.249,21.221c-0.645,-9.589 3.403,-16.819 8.281,-21.948Z" fill="#fff" />
-				<circle cx="152.089" cy="118.92" r="32.274" fill="#005a95" />
-				<path d="M140.028,93.24l7.937,0.967c-8.736,5.548 -17.675,14.365 -18.949,28.22c-0.857,-12.752 4.525,-22.366 11.012,-29.187Z" fill="#fff" />
-			</svg>
-			<h3>Mousse</h3>
-		</div>
-		<p>
-			A typed Node.js framework built on top of µWebSockets, for HTTP, WebSockets and Server-Sent Events, with Standard Schema validation,
-			rate limiting and documentation generation.
-		</p>
-		<div class="code">
-			<pre>{@html data.mousse}</pre>
-		</div>
-		<p class="aside">
-			In French, <em>mousse</em> is soap foam : thousands of bubbles, the requests.
-		</p>
-		<span class="links">
-			<a href="https://tyrenn.github.io/mousse/">Discover Mousse</a>
-			<a href="{GITHUB}/mousse">Tyrenn/mousse</a>
-		</span>
-	</section>
+	<h2 class="more" id="support">Support</h2>
+	<div class="support">
+		<a class="card sponsor" href={SPONSOR}>
+			<span class="heart" aria-hidden="true">♥</span>
+			<strong>Sponsor Hélice</strong>
+			<span class="muted">Sponsoring on GitHub buys time to maintain Hélice, fix bugs and cover more of PostgreSQL.</span>
+			<span class="cta">github.com/sponsors/Tyrenn <span class="arrow" aria-hidden="true">→</span></span>
+		</a>
+		<a class="card" href={INDEX}>
+			<span class="heart" aria-hidden="true">✦</span>
+			<strong>More projects</strong>
+			<span class="muted">Hélice is one of several open source tools by Tyren : a web framework, Svelte components, and more.</span>
+			<span class="cta">tyrenn.github.io <span class="arrow" aria-hidden="true">→</span></span>
+		</a>
+	</div>
 
-	<h2 class="more" id="contributing">Contributing</h2>
+	<h2 class="more">Ways to help</h2>
+	<div class="ways">
+		{#each ways as way (way.title)}
+			<section>
+				<h3>{way.title}</h3>
+				<p>{way.text}</p>
+				<a href={way.href}>{way.label}</a>
+			</section>
+		{/each}
+	</div>
+
+	<h2 class="more">Find your way around</h2>
 	<p class="intro">
-		Bug reports, ideas, pull requests, anything really. The simplest contribution is to test Hélice and <a href="{GITHUB}/helice/issues">open issues</a>. For code contributions:
+		<a href={REPO}>The repository</a> is a pnpm monorepo :
 	</p>
+	<dl class="layout">
+		{#each layout as entry (entry.path)}
+			<dt><a href="{REPO}/tree/main/{entry.path}"><code>{entry.path}</code></a></dt>
+			<dd>{entry.text}</dd>
+		{/each}
+	</dl>
+	<div class="code"><pre>{@html data.explore}</pre></div>
+
+	<h2 class="more" id="contributing">Contributing code</h2>
 	<ol class="steps">
 		<li>
-			<strong>Fork</strong> <a href="{GITHUB}/helice">the repository</a> and create a branch from <code>main</code>.
+			<strong>Fork</strong> <a href="{REPO}">the repository</a> and create a branch from <code>main</code>.
 			<div class="code"><pre>{@html data.contributing.setup}</pre></div>
 		</li>
 		<li>
 			<strong>Make your change</strong>, with tests in
-			<a href="{GITHUB}/helice/tree/main/packages/helice/tests"><code>packages/helice/tests</code></a>. Then check everything locally.
+			<a href="{REPO}/tree/main/packages/helice/tests"><code>packages/helice/tests</code></a>. Then check everything locally.
 			<div class="code"><pre>{@html data.contributing.check}</pre></div>
 		</li>
 		<li>
@@ -96,46 +122,13 @@
 		font-size : 1.1rem;
 	}
 
-	section{
-		padding : 24px;
-		border : 1px solid var(--line);
-		border-radius : 18px;
-		background : var(--surface-raised);
-	}
-
-	.title{
-		display : flex;
-		align-items : center;
-		gap : 12px;
-		margin-bottom : 14px;
-		min-height : 40px;
-	}
-
 	h2{
 		font-size : 1.75rem;
 	}
 
 	h3{
-		font-size : 1.5rem;
-	}
-
-	section p{
-		margin : 0 0 14px;
-	}
-
-	section .code{
-		margin-bottom : 14px;
-	}
-
-	.aside{
-		color : var(--text-muted);
-		font-size : 0.9rem;
-	}
-
-	.links{
-		display : flex;
-		flex-wrap : wrap;
-		gap : 8px 20px;
+		margin : 0 0 8px;
+		font-size : 1.15rem;
 	}
 
 	.more{
@@ -143,7 +136,46 @@
 	}
 
 	.intro{
+		margin : 0 0 16px;
+	}
+
+	.ways{
+		display : grid;
+		grid-template-columns : repeat(auto-fit, minmax(14rem, 1fr));
+		gap : 16px;
+	}
+
+	section{
+		display : flex;
+		flex-direction : column;
+		padding : 20px;
+		border : 1px solid var(--line);
+		border-radius : 18px;
+		background : var(--surface-raised);
+	}
+
+	section p{
+		flex : 1;
+		margin : 0 0 14px;
+		color : var(--text-muted);
+		font-size : 0.95rem;
+	}
+
+	.layout{
+		display : grid;
+		grid-template-columns : auto 1fr;
+		gap : 10px 20px;
 		margin : 0 0 20px;
+	}
+
+	.layout dd{
+		margin : 0;
+		color : var(--text-muted);
+	}
+
+	.layout code{
+		font-size : 0.88em;
+		white-space : nowrap;
 	}
 
 	.steps{
@@ -170,5 +202,90 @@
 
 	.steps :not(pre) > code, .steps a code{
 		font-size : 0.88em;
+	}
+
+	.support{
+		display : grid;
+		grid-template-columns : repeat(auto-fit, minmax(16rem, 1fr));
+		gap : 16px;
+	}
+
+	.card{
+		display : flex;
+		flex-direction : column;
+		gap : 6px;
+		padding : 22px 24px;
+		border : 1px solid var(--line);
+		border-radius : 18px;
+		background : var(--surface-raised);
+		color : inherit;
+		text-decoration : none;
+		transition : border-color 0.15s;
+	}
+
+	.card:hover{
+		border-color : var(--accent);
+	}
+
+	/* The sponsor card leads, in the colors of the header */
+	.card.sponsor{
+		border-color : var(--ink-line);
+		background : var(--ink);
+		color : var(--on-ink);
+	}
+
+	.card.sponsor .muted{
+		color : var(--on-ink-muted);
+	}
+
+	.card.sponsor:hover{
+		border-color : #ea4aaa;
+	}
+
+	.card .heart{
+		color : var(--accent);
+		font-size : 1.5rem;
+		line-height : 1;
+	}
+
+	.card.sponsor .heart{
+		color : #ea4aaa;
+	}
+
+	.card strong{
+		font : 500 1.3rem var(--font-display);
+	}
+
+	.muted{
+		flex : 1;
+		color : var(--text-muted);
+		font-size : 0.95rem;
+	}
+
+	.cta{
+		margin-top : 8px;
+		font-size : 0.9rem;
+		font-weight : 600;
+	}
+
+	.arrow{
+		display : inline-block;
+		transition : transform 0.15s;
+	}
+
+	.card:hover .arrow{
+		transform : translateX(4px);
+	}
+
+	/* The repository layout stacks on a phone */
+	@media (max-width: 560px){
+		.layout{
+			grid-template-columns : 1fr;
+			gap : 2px;
+		}
+
+		.layout dd{
+			margin-bottom : 10px;
+		}
 	}
 </style>

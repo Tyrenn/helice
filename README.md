@@ -2,6 +2,12 @@
   <img src="./documentation/banner.png">
 </p>
 
+<p align="center">
+  <img src="https://img.shields.io/npm/v/helice.svg?color=a92626">
+  <img src="https://img.shields.io/badge/licence-MIT-9cf.svg">
+  <a href="https://github.com/sponsors/Tyrenn"><img src="https://img.shields.io/badge/sponsor-%E2%99%A5-ea4aaa.svg?logo=githubsponsors&logoColor=white"></a>
+</p>
+
 <p align="center" style="font-weight: bold">
   Hélice - Fluent Typesafe Type PostgreSQL Query Builder Queries • 🛩️
 </p>
@@ -316,7 +322,7 @@ Both use static clause values only. When you need runtime args, use `.prepare()`
 
 ## Contributing
 
-I develop and maintain Helice on my own as a key package accross my work. As such, support and contributions are very welcome — bug reports, ideas, PRs, anything really.
+I develop and maintain Helice on my own as a key package accross my work. As such, support and contributions are very welcome — bug reports, ideas, PRs, anything really. If Hélice saves you time, you can also [sponsor its development](https://github.com/sponsors/Tyrenn).
 
 ### Getting started
 

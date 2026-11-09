@@ -1,10 +1,9 @@
 import { highlight } from '#lib/server/content.ts';
 
-// Quoted from the home page of Mousse
-const mousseExample = `new Mousse()
-	.get('/users/:id', (c) => ({ id: c.param('id') }))
-	.sse('/events', (c) => c.send('welcome'))
-	.listen(3000);`;
+// The monorepo commands of the README
+const explore = `pnpm test:watch    # re-run the tests on file changes
+pnpm --filter helice test:file tests/select.test.ts    # print the generated SQL
+pnpm site          # run this site locally`;
 
 // The contributing steps of the README
 const setup = `git clone https://github.com/<you>/helice
@@ -17,7 +16,7 @@ const changeset = 'pnpm changeset';
 
 export function load(){
 	return {
-		mousse : highlight(mousseExample, 'ts'),
+		explore : highlight(explore, 'sh'),
 		contributing : {
 			setup : highlight(setup, 'sh'),
 			check : highlight(check, 'sh'),

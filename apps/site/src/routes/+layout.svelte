@@ -29,6 +29,11 @@
 
 {@render children()}
 
+<a class="sponsor" href="https://github.com/sponsors/Tyrenn" aria-label="Sponsor Hélice on GitHub">
+	<span class="heart" aria-hidden="true">♥</span>
+	<span class="sponsor-label">Sponsor</span>
+</a>
+
 <footer>
 	<div class="page">
 		<span>MIT licensed. In French, <em>hélice</em> (<em>ay-lees</em>) is a propeller, which looks a bit like a q and a b stacked on top of each other.</span>
@@ -98,8 +103,40 @@
 		color : var(--ink);
 	}
 
+	/* Always one click away, above the content */
+	.sponsor{
+		position : fixed;
+		right : 16px;
+		bottom : 16px;
+		z-index : 20;
+		display : flex;
+		align-items : center;
+		gap : 6px;
+		padding : 8px 14px;
+		border : 1px solid var(--ink-line);
+		border-radius : 999px;
+		background : var(--ink);
+		box-shadow : 0 4px 16px rgb(34 8 8 / 0.25);
+		color : var(--on-ink);
+		font-size : 0.88rem;
+		font-weight : 600;
+		text-decoration : none;
+		transition : transform 0.15s;
+	}
+
+	.sponsor:hover{
+		transform : translateY(-2px);
+	}
+
+	.heart{
+		color : #ea4aaa;
+		font-size : 1.05rem;
+		line-height : 1;
+	}
+
+	/* The bottom padding keeps the footer links clear of the sponsor badge */
 	footer{
-		padding-block : 28px;
+		padding-block : 28px 76px;
 		border-top : 1px solid var(--line);
 		color : var(--text-muted);
 		font-size : 0.875rem;
@@ -129,6 +166,15 @@
 
 		.links .start{
 			padding-inline : 10px;
+		}
+
+		/* The heart alone, to cover as little text as possible */
+		.sponsor{
+			padding : 10px;
+		}
+
+		.sponsor-label{
+			display : none;
 		}
 	}
 
