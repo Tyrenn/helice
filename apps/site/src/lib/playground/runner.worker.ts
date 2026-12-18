@@ -1,4 +1,5 @@
 import * as helice from 'helice';
+import type { Dialect } from 'helice';
 
 export type Output =
 	| {name : string, kind : 'query', query : string, args : string}
@@ -16,16 +17,39 @@ function toOutput(name : string, value : any) : Output {
 	return {name, kind : 'value', value : JSON.stringify(value, null, 2) ?? String(value)};
 }
 
+/**
+ * Helice as the playground code sees it once the SQLite output is picked: every instance renders SQLite,
+ * whatever the code asks, so the same example can be read in both dialects
+ */
+function renderingSQLite() : typeof helice {
+	const compatible = (instance : helice.Helice<any, any>) => {
+		// Typed loosely : the instance is rebuilt at runtime, whatever SyntaxKeys the code gave it
+		const sqlite : helice.Helice<any, any> = helice.Helice.prototype.compatibleWith.call(instance as helice.Helice<any>, 'sqlite', {dialect : 'sqlite'});
+		sqlite.compatibleWith = (() => sqlite) as typeof sqlite.compatibleWith;
+		return sqlite;
+	};
+
+	class Helice extends helice.Helice<any, any>{
+		constructor(...args : ConstructorParameters<typeof helice.Helice>){
+			super(...args);
+			return compatible(this);
+		}
+	}
+
+	return {...helice, Helice : Helice as typeof helice.Helice};
+}
+
 // In its own worker : the code being typed can throw or never end without freezing the page
-self.onmessage = ({data : {id, code}} : MessageEvent<{id : number, code : string}>) => {
+self.onmessage = ({data : {id, code, dialect}} : MessageEvent<{id : number, code : string, dialect : Dialect}>) => {
 	// Loading this worker can be slow : the clock only starts now
 	self.postMessage({id, started : true} satisfies RunResult);
 
 	const exports : Record<string, unknown> = {};
 
+	const module = dialect === 'sqlite' ? renderingSQLite() : helice;
 	const require = (name : string) => {
 		if(name === 'helice')
-			return helice;
+			return module;
 
 		throw new Error(`Only helice can be imported here, not "${name}"`);
 	};

@@ -58,6 +58,8 @@ const { query, args } = db.select('post')
 
 Pass the generated `query` and `args` straight to your PostgreSQL client (`pg`, `postgres`, whatever). The generated query follows PostgreSQL syntax.
 
+Need SQLite too? Declare [SQLite compatibility](./documentation/sqlite.md) and the same queries render for either database.
+
 
 ## Concepts
 
@@ -259,6 +261,7 @@ The clauses above don't all apply everywhere — `.field()` makes no sense on a 
 >- #### [INSERT](./documentation/insert.md) — values, returning, runtime values
 >- #### [UPDATE](./documentation/update.md) — set, using, CTE, where, returning, prepare options
 >- #### [DELETE](./documentation/delete.md) — using, CTE, where, returning, prepare options
+>- #### [SQLite](./documentation/sqlite.md) — compatibility, portable operators, arguments and result types
 >
 
 ### `prepare()` — static vs runtime

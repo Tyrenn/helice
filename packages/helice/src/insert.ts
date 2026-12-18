@@ -1,5 +1,6 @@
 import { Field, FieldHasDuplicateAliases, FieldParser, TableFromField } from "./clauses/field.js";
 import { ValuesParser } from "./clauses/values.js";
+import { COMPILE, Compiled, Dialect, finalize, IsCompatible, OutputRow } from "./dialect.js";
 import { DefaultSyntaxKeys, SyntaxKeys, SyntaxKeysConstant } from "./syntaxkeys.js";
 import { Environment, MethodResultType, Obj, Simplify, Table } from "./types.js";
 
@@ -34,14 +35,20 @@ export class InsertQuery<
 > {
 
 	/** Phantom: exposes ReturnType for external `typeof query.inferTableType` inference. */
-	declare readonly inferTableType : ReturnType;
+	declare readonly inferTableType : OutputRow<ReturnType, SK>;
+
+	/** Phantom: whether this query comes from an instance that declared Compatibility. */
+	declare readonly heliceCompatible : IsCompatible<SK>;
+
+	#dialect : Dialect;
 
 	#table    : string;
 	#sk       : SyntaxKeysConstant;
 	#values   : Obj | Obj[] | undefined;
 	#returning: Field<Pick<Env, T>, T, SK> | undefined;
 
-	constructor(table : T, sk : SyntaxKeysConstant = DefaultSyntaxKeys) {
+	constructor(table : T, sk : SyntaxKeysConstant = DefaultSyntaxKeys, dialect : Dialect = 'postgres') {
+		this.#dialect = dialect;
 		this.#table = table;
 		this.#sk    = sk;
 	}
@@ -86,7 +93,16 @@ export class InsertQuery<
 		executor? : (query: string, args: any[]) => Result
 	): (args?: InsertPrepareArgs<Env[T], Opts>) => { query: string; args: any[] } | Result
 	{
+		const compile = this[COMPILE](options);
 		return (args? : any) => {
+			const result = finalize(compile(args, this.#dialect), this.#dialect);
+			return executor ? executor(result.query, result.args) : result;
+		};
+	}
+
+	/** @internal Compiles the query with `$n` placeholders, for the given dialect. Used by embedding queries. */
+	[COMPILE](options? : any) : Compiled {
+		return (args : any, dialect : Dialect) => {
 			const castedArgs = args as any;
 			const pretty     = true;
 
@@ -101,7 +117,7 @@ export class InsertQuery<
 				throw new Error(`Helice : INSERT into '${this.#table}' requires at least one row of values (none provided statically or at runtime)`);
 
 			// ── RETURNING ────────────────────────────────────────────────────────
-			const fp = new FieldParser(this.#sk);
+			const fp = new FieldParser(this.#sk, dialect);
 			if(this.#returning) fp.parse(this.#returning as any);
 
 			const lines : string[] = [
@@ -116,7 +132,7 @@ export class InsertQuery<
 				query : lines.filter(l => l.trim()).join('\n'),
 				args  : vp.values,
 			};
-			return executor ? executor(result.query, result.args) : result;
+			return result;
 		};
 	}
 

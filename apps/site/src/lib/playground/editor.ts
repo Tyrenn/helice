@@ -4,6 +4,7 @@ import 'monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
 import TypeScriptWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import Runner from './runner.worker.ts?worker';
+import type { Dialect } from 'helice';
 import type { Output, RunResult } from './runner.worker.ts';
 
 export type Diagnostic = {line : number, message : string};
@@ -77,7 +78,8 @@ async function typeScriptWorker(tries = 300){
 /**
  * An editor checking its code against Helice's types, and running it on every change
  */
-export function createEditor(element : HTMLElement, code : string, onUpdate : (update : Update) => void){
+export function createEditor(element : HTMLElement, code : string, onUpdate : (update : Update) => void, initialDialect : Dialect = 'postgres'){
+	let dialect = initialDialect;
 	const model = monaco.editor.createModel(code, 'typescript', monaco.Uri.parse('file:///playground.ts'));
 	const editor = monaco.editor.create(element, {
 		model,
@@ -132,7 +134,7 @@ export function createEditor(element : HTMLElement, code : string, onUpdate : (u
 
 			// Typed again in the meantime
 			if(id === lastRun)
-				runner.postMessage({id, code : outputFiles[0]?.text ?? ''});
+				runner.postMessage({id, code : outputFiles[0]?.text ?? '', dialect});
 		}
 		catch(error){
 			if(id === lastRun)
@@ -160,6 +162,10 @@ export function createEditor(element : HTMLElement, code : string, onUpdate : (u
 
 	return {
 		setCode : (next : string) => model.setValue(next),
+		setDialect(next : Dialect){
+			dialect = next;
+			run();
+		},
 		destroy(){
 			clearTimeout(timeout);
 			clearTimeout(debounce);

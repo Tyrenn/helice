@@ -2,8 +2,10 @@
 	import hljs from 'highlight.js/lib/core';
 	import sql from 'highlight.js/lib/languages/sql';
 	import { copyCode } from '#lib/copy.ts';
+	import { docHref } from '#lib/links.ts';
 	import { presets } from './presets.ts';
 	import type { Diagnostic, Update } from './editor.ts';
+	import type { Dialect } from 'helice';
 	import type { Output } from './runner.worker.ts';
 
 	hljs.registerLanguage('sql', sql);
@@ -15,7 +17,19 @@
 	let runError = $state<string>();
 	let diagnostics = $state.raw<Diagnostic[]>([]);
 
+	let dialect = $state<Dialect>('postgres');
 	let setCode : ((code : string) => void) | undefined;
+	let setDialect : ((dialect : Dialect) => void) | undefined;
+
+	const dialects : {id : Dialect, label : string}[] = [
+		{id : 'postgres', label : 'PostgreSQL'},
+		{id : 'sqlite', label : 'SQLite'}
+	];
+
+	const pick = (next : Dialect) => {
+		dialect = next;
+		setDialect?.(next);
+	};
 
 	const onUpdate = (update : Update) => {
 		if('diagnostics' in update){
@@ -42,8 +56,9 @@
 				if(gone)
 					return;
 
-				const created = createEditor(element, presets[0].code, onUpdate);
+				const created = createEditor(element, presets[0].code, onUpdate, dialect);
 				setCode = created.setCode;
+				setDialect = created.setDialect;
 				destroy = created.destroy;
 				loading = false;
 			})
@@ -59,16 +74,33 @@
 	};
 </script>
 
-<div class="tabs" role="group" aria-label="Examples">
-	{#each presets as preset (preset.id)}
-		<button
-			type="button"
-			aria-pressed={selected === preset.id}
-			class={{active : selected === preset.id}}
-			onclick={() => select(preset)}
-		>{preset.label}</button>
-	{/each}
+<div class="bar">
+	<div class="tabs" role="group" aria-label="Examples">
+		{#each presets as preset (preset.id)}
+			<button
+				type="button"
+				aria-pressed={selected === preset.id}
+				class={{active : selected === preset.id}}
+				onclick={() => select(preset)}
+			>{preset.label}</button>
+		{/each}
+	</div>
+
+	<div class="tabs dialects" role="group" aria-label="Generated SQL">
+		{#each dialects as option (option.id)}
+			<button
+				type="button"
+				aria-pressed={dialect === option.id}
+				class={{active : dialect === option.id}}
+				onclick={() => pick(option.id)}
+			>{option.label}</button>
+		{/each}
+	</div>
 </div>
+
+{#if dialect === 'sqlite'}
+	<p class="note">Every instance renders SQLite here, as if declared with <code>.compatibleWith('sqlite', &#123; dialect: 'sqlite' &#125;)</code>. PostgreSQL-only features throw. <a href={docHref('sqlite')}>SQLite compatibility</a></p>
+{/if}
 
 <div class="workspace">
 	<div class="editor code" {@attach editor}>
@@ -123,10 +155,24 @@
 </div>
 
 <style>
+	.bar{
+		display : flex;
+		gap : 16px;
+		flex-wrap : wrap;
+		justify-content : space-between;
+		align-items : flex-start;
+		margin-bottom : 16px;
+	}
+
+	.note{
+		margin : -4px 0 16px;
+		color : var(--text-muted);
+		font-size : 0.9rem;
+	}
+
 	.tabs{
 		display : flex;
 		gap : 6px;
-		margin-bottom : 16px;
 		overflow-x : auto;
 		scrollbar-width : none;
 	}

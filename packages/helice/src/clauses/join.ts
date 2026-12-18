@@ -1,5 +1,6 @@
 import { col, Column, Environment, Obj, Simplify, Table } from "../types.js";
 import { DefaultSyntaxKeys, SKArrayCompareOPL, SKArrayCompareOPR, SKArrayEqualityOPL, SKArrayEqualityOPR, SKArrayLikeOPL, SKArrayLikeOPR, SKCompareOPL, SKCompareOPR, SKEqualityOPL, SKEqualityOPR, SKLikeOPL, SKLikeOPR, SyntaxKeys, SyntaxKeysConstant, VerboseSyntaxKeys } from "../syntaxkeys.js";
+import { Dialect, postgresOnly, renderComparison, renderListComparison } from "../dialect.js";
 import { FlatEnv, KeysOfArray, KeysOfNonArray, KeysOfNumber, KeysOfNumberArray, KeysOfString, KeysOfStringArray, KeysOfType, StrKeys, TablesWithoutType, TablesWithType, WrapKeyArrayedValue, WrapKeyNoArrayValue } from "./common.js";
 
 /****************
@@ -131,6 +132,33 @@ import { FlatEnv, KeysOfArray, KeysOfNonArray, KeysOfNumber, KeysOfNumberArray, 
 //		{ [table in  (TablesWithType<Env, string | boolean | number>) as table extends string ? `${'' | SK["innerJoin" | "fullJoin" | "leftJoin" | "rightJoin"]}${table}${'' | `${SK["alias"]}${string}`}` : never]? : JoinStringValue<Env, AccEnv, table> }
 
 
+	/**
+	 * Turns into `never` every join key, and every key of an object join condition (at any depth
+	 * of AND / OR groups), that the JOIN grammar does not know. `join()` is generic, and TypeScript
+	 * skips excess-property checks on generic arguments.
+	 */
+	export type RejectUnknownJoinKeys<
+		J,
+		Env extends Environment,
+		AccEnv extends Environment,
+		SK extends SyntaxKeys = DefaultSyntaxKeys
+	> = {
+		[K in keyof J]:
+			K extends keyof Join<Env, AccEnv, SK>
+				? (J[K] extends string ? J[K] : RejectUnknownConditionKeys<J[K], Exclude<Join<Env, AccEnv, SK>[K], string | undefined>, SK>)
+				: never
+	};
+
+	type RejectUnknownConditionKeys<V, O, SK extends SyntaxKeys> =
+		V extends readonly any[] ? { [I in keyof V]: RejectUnknownConditionKeys<V[I], O, SK> } :
+		{
+			[K in keyof V]:
+				K extends keyof O
+					? (K extends `${SK["andGroup"]}${string}` ? RejectUnknownConditionKeys<V[K], O, SK> : V[K])
+					: never
+		};
+
+
 	export type EnvironmentFromJoin<
 		Env extends Environment,
 		AccEnv extends Environment,
@@ -140,8 +168,20 @@ import { FlatEnv, KeysOfArray, KeysOfNonArray, KeysOfNumber, KeysOfNumberArray, 
 	> =
 		Simplify<
 				AccEnv
-			&	{ [k in StrKeys<J> as k extends `${SK["innerJoin" | "fullJoin" | "leftJoin" | "rightJoin"] | ''}${infer table}` ? (table extends `${string}${SK["alias"]}${infer alias}` ? alias : table) : never] : k extends `${infer table}${'' | `${SK["alias"]}${string}`}` ? Env[table & keyof Env] : never}
+			&	{ [k in StrKeys<J> as JoinedName<k, SK>] : Env[JoinedTable<k, SK> & keyof Env] }
 		>;
+
+	/** Join key without its join-type prefix: `'i#user@u'` → `'user@u'`. */
+	type StripJoinType<K extends string, SK extends SyntaxKeys> =
+		K extends `${SK["innerJoin" | "fullJoin" | "leftJoin" | "rightJoin"]}${infer Rest}` ? Rest : K;
+
+	/** Table a join key targets: `'i#user@u'` → `'user'`. */
+	type JoinedTable<K extends string, SK extends SyntaxKeys> =
+		StripJoinType<K, SK> extends `${infer Table}${SK["alias"]}${string}` ? Table : StripJoinType<K, SK>;
+
+	/** Name the joined table is reachable under: its alias, or its own name. */
+	type JoinedName<K extends string, SK extends SyntaxKeys> =
+		StripJoinType<K, SK> extends `${string}${SK["alias"]}${infer Alias}` ? Alias : StripJoinType<K, SK>;
 
 
 /* =========================================================================
@@ -207,14 +247,16 @@ export class JoinParser{
 	from : string = "";
 
 	readonly SK : SyntaxKeysConstant;
+	readonly dialect : Dialect;
 
 	readonly VALUE_REGEX : RegExp;
 	readonly ARRAY_REGEX : RegExp;
 	readonly AND_REGEX : RegExp;
 	readonly JOIN_TARGET_REGEX : RegExp;
 
-	constructor(sk : SyntaxKeysConstant){
-		this.SK = sk;
+	constructor(sk : SyntaxKeysConstant, dialect : Dialect = 'postgres'){
+		this.SK      = sk;
+		this.dialect = dialect;
 
 		// Match `{sk[]}name{sk[]}` and `name` (empty alternatives allow bare equality keys)
 		this.VALUE_REGEX = new RegExp(
@@ -271,7 +313,9 @@ export class JoinParser{
 
 
 	private processArrayColumn(op : string, opType : "like" | "equality" | "inequality" | "compare", name : string, value : any){
-		
+		if(this.dialect !== 'postgres')
+			return postgresOnly(`array column operator on '${name}'`);
+
 		if(opType === "equality")
 			if (!Array.isArray(value))
 				return this.from += `${this.pushValue(value)} = ANY(${name})`;
@@ -365,12 +409,13 @@ export class JoinParser{
 	 * @returns 
 	 */
 	private processValueColumn(op : string, arrMethod : "ANY" | "ALL", nullOP : "IS" | "IS NOT", name : string, value : any) : string {
+		const push = (v : any) => this.pushValue(v);
 
 		// Null case
 		if(value === null)
 			return this.from += `${name} ${nullOP} NULL`;
 		else if (!Array.isArray(value))
-			return this.from += `${name} ${op} ${this.pushValue(value)}`;
+			return this.from += renderComparison(this.dialect, name, op, value, push);
 		// Single value also
 		else if (value.length == 1)
 			return this.processValueColumn(op, arrMethod, nullOP, name, value[0]);
@@ -379,11 +424,11 @@ export class JoinParser{
 			const values = value.filter((v : any) => v !== null);
 			if(values.length === 0)
 				return this.from += `${name} ${nullOP} NULL`;
-			return this.from += `( ${name} ${nullOP} NULL ${arrMethod === 'ANY' ? 'OR' : 'AND'} ${name} ${op} ${arrMethod}(${this.pushValue(values)}) )`;
+			return this.from += `( ${name} ${nullOP} NULL ${arrMethod === 'ANY' ? 'OR' : 'AND'} ${renderListComparison(this.dialect, name, op, arrMethod, values, push)} )`;
 		}
 		// Array case
 		else
-			return this.from += `${name} ${op} ${arrMethod}(${this.pushValue(value)})`;
+			return this.from += renderListComparison(this.dialect, name, op, arrMethod, value, push);
 	}
 
 
@@ -550,70 +595,3 @@ export class JoinParser{
 		this.from = parts.join('\n');
 	}
 }
-
-
-
-/* =========================================================================
-   =  TESTs
-   ========================================================================= */
-
-
-type Table1 = {
-	column1 : string;
-	column2 : number;
-	column3 : 'eee';
-	column4 : Array<string>;
-}
-
-type Table2 = {
-	column21 : number[];
-	column22 : string;
-	column23 : "bbb";
-}
-
-type Table3 = {
-	column31 : Array<number>;
-	column32 : Array<string>;
-//	column33 : number;
-}
-
-type TestEnv = {
-	table1 : Table1;
-	table2 : Table2;
-	table3 : Table3;
-}
-
-type AccEnv = {
-	table1 : Table1;
-}
-
-const tgee : Simplify<JoinObjectValue<TestEnv, AccEnv, "table2">> = {
-	"#": "INNER",
-}
-
-//const strTest : JoinStringValue<TestEnv, AccEnv, "table2"> = "column21 = table1.column2";
-
-const jTest : Join<TestEnv, AccEnv, VerboseSyntaxKeys> = {
-	"table2 AS eee": {
-		JOIN : "FULL",
-		"{column21} =": [4,4, col("table1.column2")]
-	}
-}
-
-let t : AliasAreUnique<{
-	"as AS eee" : 1,
-	"a AS eee" : "str",
-}, VerboseSyntaxKeys>
-
-//let test : Exclude<keyof TestEnv, TablesWithType<TestEnv, string | boolean | number>> = 
-
-
-
-// {
-// 	"table2 AS eeefz" : "",
-// 	"table2 AS efzez" : {
-// 		"JOIN" : "full",
-// 		column21 : 4,
-// 		"column21 <=": [5, 6],
-// 	}
-// } as const;

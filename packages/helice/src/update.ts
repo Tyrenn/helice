@@ -1,8 +1,9 @@
 import { Field, FieldHasDuplicateAliases, FieldParser, TableFromField } from "./clauses/field.js";
 import { shiftParams, FlatEnv, FlatEnvKeys } from "./clauses/common.js";
 import { In, buildInClauses } from "./clauses/in.js";
-import { mergeWHEREAsAND, Where, WhereParser, EnvFromWhereRestrictionSpec, WhereRestrictionSpec } from "./clauses/where.js";
+import { mergeWHEREAsAND, RejectUnknownWhereKeys, Where, WhereObject, WhereParser, EnvFromWhereRestrictionSpec, WhereRestrictionSpec } from "./clauses/where.js";
 import { ValuesParser } from "./clauses/values.js";
+import { COMPILE, Compiled, Dialect, EmbeddableIn, finalize, IsCompatible, OutputRow } from "./dialect.js";
 import { DefaultSyntaxKeys, SyntaxKeys, SyntaxKeysConstant } from "./syntaxkeys.js";
 import { SelectPrepareArgs, SelectPrepareOptions, SelectQuery } from "./select.js";
 import { Environment, MethodResultType, Obj, Simplify, Table } from "./types.js";
@@ -56,7 +57,12 @@ export class UpdateQuery<
 > {
 
 	/** Phantom: exposes ReturnType for external `typeof query.inferTableType` inference. */
-	declare readonly inferTableType : ReturnType;
+	declare readonly inferTableType : OutputRow<ReturnType, SK>;
+
+	/** Phantom: whether this query comes from an instance that declared Compatibility. */
+	declare readonly heliceCompatible : IsCompatible<SK>;
+
+	#dialect : Dialect;
 
 	#table     : string;
 	#sk        : SyntaxKeysConstant;
@@ -65,9 +71,10 @@ export class UpdateQuery<
 	#using     : string[] = [];
 	#returning : Field<Pick<Env, T>, T, SK> | undefined;
 	#in : In[] = [];
-	#ctes      : Array<{ alias: string, preparedFn: (args?: any) => { query: string, args: any[] } }> = [];
+	#ctes      : Array<{ alias: string, compile: Compiled }> = [];
 
-	constructor(table : T, sk : SyntaxKeysConstant = DefaultSyntaxKeys, preCTEs?: Array<{ alias: string, preparedFn: (args?: any) => { query: string, args: any[] } }>) {
+	constructor(table : T, sk : SyntaxKeysConstant = DefaultSyntaxKeys, preCTEs?: Array<{ alias: string, compile: Compiled }>, dialect : Dialect = 'postgres') {
+		this.#dialect = dialect;
 		this.#table = table;
 		this.#sk    = sk;
 		if(preCTEs?.length) this.#ctes = [...preCTEs];
@@ -90,10 +97,10 @@ export class UpdateQuery<
 		CTEOpts       extends SelectPrepareOptions<CTEAccEnv> = {}
 	>(
 		alias   : Alias,
-		cte     : Pick<SelectQuery<any, CTEAccEnv, CTETable, CTEFrom, CTESK, CTEFieldScope, any>, 'prepare'>,
+		cte     : Pick<SelectQuery<any, CTEAccEnv, CTETable, CTEFrom, CTESK, CTEFieldScope, any>, 'prepare' | 'cteInfer'> & EmbeddableIn<SK>,
 		options?: CTEOpts
 	) {
-		this.#ctes.push({ alias, preparedFn: cte.prepare(options as any) });
+		this.#ctes.push({ alias, compile: (cte as any)[COMPILE](options) });
 		return (this as unknown) as MethodResultType<
 			UpdateQuery<
 				Env & { [K in Alias]: CTETable },
@@ -137,7 +144,7 @@ export class UpdateQuery<
 	 * Bare column names refer to the target table; qualified names (`table.col`) reference
 	 * additional tables added via `.using()`.
 	 */
-	where<W extends Where<AccEnv, SK, T>>(where : W) {
+	where<W extends Where<AccEnv, SK, T, Env>>(where : W & RejectUnknownWhereKeys<W, WhereObject<AccEnv, SK, T, Env>, SK>) {
 		this.#where = where as Obj;
 		return (this as unknown) as MethodResultType<
 			UpdateQuery<Env, AccEnv, T, SK, ReturnType, CTEArgs>,
@@ -147,9 +154,9 @@ export class UpdateQuery<
 
 	in<Col extends FlatEnvKeys<AccEnv, T> & string>(
 		column   : Col,
-		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, T>[Col & keyof FlatEnv<AccEnv, T>]>, any, any>, 'prepare'>
+		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, T>[Col & keyof FlatEnv<AccEnv, T>]>, any, any>, 'prepare'> & EmbeddableIn<SK>
 	) {
-		this.#in.push({ column, not: false, fn: (subquery as any).prepare() });
+		this.#in.push({ column, not: false, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<
 			UpdateQuery<Env, AccEnv, T, SK, ReturnType, CTEArgs>,
 			typeof this, "using" | "with"
@@ -158,25 +165,25 @@ export class UpdateQuery<
 
 	notIn<Col extends FlatEnvKeys<AccEnv, T> & string>(
 		column   : Col,
-		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, T>[Col & keyof FlatEnv<AccEnv, T>]>, any, any>, 'prepare'>
+		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, T>[Col & keyof FlatEnv<AccEnv, T>]>, any, any>, 'prepare'> & EmbeddableIn<SK>
 	) {
-		this.#in.push({ column, not: true, fn: (subquery as any).prepare() });
+		this.#in.push({ column, not: true, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<
 			UpdateQuery<Env, AccEnv, T, SK, ReturnType, CTEArgs>,
 			typeof this, "using" | "with"
 		>;
 	}
 
-	exists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'>) {
-		this.#in.push({ not: false, fn: (subquery as any).prepare() });
+	exists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'> & EmbeddableIn<SK>) {
+		this.#in.push({ not: false, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<
 			UpdateQuery<Env, AccEnv, T, SK, ReturnType, CTEArgs>,
 			typeof this, "using" | "with"
 		>;
 	}
 
-	notExists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'>) {
-		this.#in.push({ not: true, fn: (subquery as any).prepare() });
+	notExists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'> & EmbeddableIn<SK>) {
+		this.#in.push({ not: true, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<
 			UpdateQuery<Env, AccEnv, T, SK, ReturnType, CTEArgs>,
 			typeof this, "using" | "with"
@@ -211,7 +218,16 @@ export class UpdateQuery<
 		executor? : (query: string, args: any[]) => Result
 	): (args?: UpdatePrepareArgs<Env, AccEnv, T, SK, Opts> & CTEArgs) => { query: string; args: any[] } | Result
 	{
-		return (args? : UpdatePrepareArgs<Env, AccEnv, T, SK, Opts> & CTEArgs) => {
+		const compile = this[COMPILE](options);
+		return (args? : any) => {
+			const result = finalize(compile(args, this.#dialect), this.#dialect);
+			return executor ? executor(result.query, result.args) : result;
+		};
+	}
+
+	/** @internal Compiles the query with `$n` placeholders, for the given dialect. Used by embedding queries. */
+	[COMPILE](options? : any) : Compiled {
+		return (args : any, dialect : Dialect) => {
 			const castedArgs = args;
 			const pretty     = true;
 
@@ -220,8 +236,8 @@ export class UpdateQuery<
 			const cteArgs   : any[]    = [];
 			let   paramOffset          = 0;
 
-			for(const { alias, preparedFn } of this.#ctes){
-				const result     = preparedFn(castedArgs?.[alias]);
+			for(const { alias, compile } of this.#ctes){
+				const result     = compile(castedArgs?.[alias], dialect);
 				const shiftedSQL = shiftParams(result.query, paramOffset);
 				cteParts.push(`${alias} AS (\n${shiftedSQL}\n)`);
 				cteArgs.push(...result.args);
@@ -240,10 +256,10 @@ export class UpdateQuery<
 
 			// ── IN subqueries ────────────────────────────────────────────────────
 			const { sql: inSQL, args: inArgsList, nextIdx: inNextIdx } =
-				buildInClauses(this.#in, vp.idx, pretty);
+				buildInClauses(this.#in, vp.idx, pretty, dialect);
 
 			// ── WHERE (static) ───────────────────────────────────────────────────
-			const whereParser = new WhereParser(this.#sk, pretty);
+			const whereParser = new WhereParser(this.#sk, pretty, dialect);
 			if(this.#where) whereParser.parse(this.#where, inNextIdx);
 			else            whereParser.idx = inNextIdx;
 
@@ -252,7 +268,7 @@ export class UpdateQuery<
 			let runtimeWhereValues : any[] = [];
 			let runtimeWhereFrom   = '';
 			if(options?.where && castedArgs?.where){
-				const runtimeParser = new WhereParser(this.#sk, pretty);
+				const runtimeParser = new WhereParser(this.#sk, pretty, dialect);
 				runtimeParser.parse(castedArgs.where as Obj, whereParser.idx);
 				runtimeWhereSQL    = runtimeParser.where;
 				runtimeWhereValues = runtimeParser.values;
@@ -266,7 +282,7 @@ export class UpdateQuery<
 			const fromParts   = tsqueryFrom ? [...this.#using, tsqueryFrom] : this.#using;
 
 			// ── RETURNING ────────────────────────────────────────────────────────
-			const fp = new FieldParser(this.#sk);
+			const fp = new FieldParser(this.#sk, dialect);
 			if(this.#returning) fp.parse(this.#returning as any);
 
 			const lines : string[] = [
@@ -288,7 +304,7 @@ export class UpdateQuery<
 				query : fullSQL,
 				args  : [...cteArgs, ...vp.values, ...inArgsList, ...whereParser.values, ...runtimeWhereValues],
 			};
-			return executor ? executor(result.query, result.args) : result;
+			return result;
 		};
 	}
 

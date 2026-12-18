@@ -1,6 +1,7 @@
 
 import { Table, Environment, Obj, Column, col} from '../types.js';
 import { DefaultSyntaxKeys, SKArrayCompareOPL, SKArrayCompareOPR, SKArrayEqualityOPL, SKArrayEqualityOPR, SKArrayLikeOPL, SKArrayLikeOPR, SKCompareOPL, SKCompareOPR, SKEqualityOPL, SKEqualityOPR, SKLikeOPL, SKLikeOPR, SyntaxKeys, SyntaxKeysConstant, VerboseSyntaxKeys } from '../syntaxkeys.js';
+import { Dialect, postgresOnly, renderComparison, renderListComparison } from '../dialect.js';
 import { MaybeArray, FlatEnv, KeysNotOfType, KeysOfArray, KeysOfNonArray, KeysOfNumber, KeysOfNumberArray, KeysOfObject, KeysOfString, KeysOfStringArray, KeysOfType, WrapKeyArrayedValue, WrapKeyNoArrayValue } from './common.js';
 
 /****************
@@ -93,19 +94,24 @@ Will translate in :
 
 
 
+	/**
+	 * T : the columns the WHERE can filter on.
+	 * A : the columns a `col()` value can reference (T plus the outer tables of a correlated subquery).
+	 */
 	type FlatEnvWhere<
 		T extends Table,
 
-		SK extends SyntaxKeys
+		SK extends SyntaxKeys,
+		A extends Table = T,
 	> =
-		WrapKeyArrayedValue<T, KeysOfNonArray<T>, T, '', ''>
-		& WrapKeyArrayedValue<T, KeysOfNonArray<T>, T, SKEqualityOPL<SK>, SKEqualityOPR<SK>>									// =, !=
-		& WrapKeyArrayedValue<T, KeysOfNumber<T>, T, SKCompareOPL<SK>, SKCompareOPR<SK>>							// >, >=, <, ≤ on non-array number
-		& WrapKeyArrayedValue<T, KeysOfString<T>, T, SKLikeOPL<SK>, SKLikeOPR<SK>>									// LIKE operators on string
-		& WrapKeyArrayedValue<T, KeysOfArray<T>, T, SKArrayEqualityOPL<SK>, SKArrayEqualityOPR<SK>>			// arrays operators [=],[!],[]… on arrays
-		& WrapKeyNoArrayValue<T, KeysOfNumberArray<T>, T, SKArrayCompareOPL<SK>, SKArrayCompareOPR<SK>>		// >, >=, <, ≤ on number[]
-		& WrapKeyNoArrayValue<T, KeysOfStringArray<T>, T, SKArrayLikeOPL<SK>, SKArrayLikeOPR<SK>>				// LIKE operators on string[]
-		& { [k in `${SK["andGroup"]}${string}`]? : FlatEnvWhere<T, SK>[]}												// nested AND
+		WrapKeyArrayedValue<T, KeysOfNonArray<T>, A, '', ''>
+		& WrapKeyArrayedValue<T, KeysOfNonArray<T>, A, SKEqualityOPL<SK>, SKEqualityOPR<SK>>									// =, !=
+		& WrapKeyArrayedValue<T, KeysOfNumber<T>, A, SKCompareOPL<SK>, SKCompareOPR<SK>>							// >, >=, <, ≤ on non-array number
+		& WrapKeyArrayedValue<T, KeysOfString<T>, A, SKLikeOPL<SK>, SKLikeOPR<SK>>									// LIKE operators on string
+		& WrapKeyArrayedValue<T, KeysOfArray<T>, A, SKArrayEqualityOPL<SK>, SKArrayEqualityOPR<SK>>			// arrays operators [=],[!],[]… on arrays
+		& WrapKeyNoArrayValue<T, KeysOfNumberArray<T>, A, SKArrayCompareOPL<SK>, SKArrayCompareOPR<SK>>		// >, >=, <, ≤ on number[]
+		& WrapKeyNoArrayValue<T, KeysOfStringArray<T>, A, SKArrayLikeOPL<SK>, SKArrayLikeOPR<SK>>				// LIKE operators on string[]
+		& { [k in `${SK["andGroup"]}${string}`]? : FlatEnvWhere<T, SK, A>[]}												// nested AND
 		& TSQueryProp<T, SK>		 																									// @@:tsquery
 		& BetweenProp<T, SK>
 		& JSONBProp<T, SK>
@@ -138,11 +144,49 @@ Will translate in :
 					: never
 	}
 
+	/**
+	 * Columns a WHERE can filter on: every accessible column as `table.col`, plus the bare
+	 * column names of the main table when the query has one (`OnlyOneTable`).
+	 */
+	type WhereColumns<
+		Env extends Environment,
+		OnlyOneTable extends keyof Env | undefined,
+	> = OnlyOneTable extends keyof Env ? FlatEnv<Env, OnlyOneTable> & FlatEnv<Env> : FlatEnv<Env>;
+
+	/**
+	 * @typeParam Env          - Tables the WHERE can filter on (the query's accessible environment).
+	 * @typeParam OnlyOneTable - Main table, whose columns can also be written without prefix.
+	 * @typeParam ColEnv       - Tables a `col()` value can reference: the whole environment, so a
+	 *                           correlated subquery can point at its outer query's columns.
+	 */
 	export type Where<
 		Env extends Environment,
 		SK extends SyntaxKeys,
 		OnlyOneTable extends keyof Env | undefined = undefined,
-	> = MaybeArray<FlatEnvWhere<FlatEnv<Env, OnlyOneTable>, SK>>;
+		ColEnv extends Environment = Env,
+	> = MaybeArray<FlatEnvWhere<WhereColumns<Env, OnlyOneTable>, SK, WhereColumns<Env, OnlyOneTable> & FlatEnv<ColEnv>>>;
+
+	/** The object form of a WHERE (one AND group), without the top-level OR array. */
+	export type WhereObject<
+		Env extends Environment,
+		SK extends SyntaxKeys,
+		OnlyOneTable extends keyof Env | undefined = undefined,
+		ColEnv extends Environment = Env,
+	> = Exclude<Where<Env, SK, OnlyOneTable, ColEnv>, readonly any[]>;
+
+	/**
+	 * Turns into `never` every key of W (at any depth of AND / OR groups) that the WHERE grammar
+	 * does not know. `where()` is generic, and TypeScript skips excess-property checks on generic
+	 * arguments: without this, a misspelt column would only fail at runtime.
+	 */
+	export type RejectUnknownWhereKeys<W, O, SK extends SyntaxKeys> =
+		W extends readonly any[] ? { [I in keyof W]: RejectUnknownWhereKeys<W[I], O, SK> } :
+		{
+			[K in keyof W]:
+				K extends keyof O
+					? (K extends `${SK["andGroup"]}${string}` ? RejectUnknownWhereKeys<W[K], O, SK> : W[K])
+					: never
+		};
 
 
 
@@ -169,6 +213,7 @@ export class WhereParser{
 
 	readonly SK : SyntaxKeysConstant;
 	readonly pretty : boolean;
+	readonly dialect : Dialect;
 
 	readonly VALUE_REGEX   : RegExp;
 	readonly ARRAY_REGEX   : RegExp;
@@ -177,9 +222,10 @@ export class WhereParser{
 	readonly BETWEEN_REGEX : RegExp;
 	readonly JSONB_REGEX   : RegExp;
 
-	constructor(sk : SyntaxKeysConstant, pretty : boolean = true){
-		this.SK     = sk;
-		this.pretty = pretty;
+	constructor(sk : SyntaxKeysConstant, pretty : boolean = true, dialect : Dialect = 'postgres'){
+		this.SK      = sk;
+		this.pretty  = pretty;
+		this.dialect = dialect;
 
 		// Match `{sk[]}name{sk[]}` and `name` (opl is optional — allows plain equality keys)
 		this.VALUE_REGEX = new RegExp(
@@ -252,7 +298,9 @@ export class WhereParser{
 	}
 
 	private processArrayColumn(op : string, opType : "like" | "equality" | "inequality" | "compare", name : string, value : any){
-		
+		if(this.dialect !== 'postgres')
+			return postgresOnly(`array column operator on '${name}'`);
+
 		if(opType === "equality")
 			if (!Array.isArray(value))
 				return this.where += `${this.pushValue(value)} = ANY(${name})`;
@@ -346,12 +394,14 @@ export class WhereParser{
 	 * @returns 
 	 */
 	private processValueColumn(op : string, arrMethod : "ANY" | "ALL", nullOP : "IS" | "IS NOT", name : string, value : any) : string {
+		const push = (v : any) => this.pushValue(v);
 
 		// Null case
 		if(value === null)
 			return this.where += `${name} ${nullOP} NULL`;
 		else if (!Array.isArray(value))
-			return this.where += `${name} ${op} ${this.pushValue(value)}`;
+			return this.where += renderComparison(this.dialect, name, op, value, push);
+		// Single value also
 		else if (value.length == 1)
 			return this.processValueColumn(op, arrMethod, nullOP, name, value[0]);
 		// Array containing null : null combines as OR with ANY, as AND with ALL
@@ -359,11 +409,11 @@ export class WhereParser{
 			const values = value.filter((v : any) => v !== null);
 			if(values.length === 0)
 				return this.where += `${name} ${nullOP} NULL`;
-			return this.where += `( ${name} ${nullOP} NULL ${arrMethod === 'ANY' ? 'OR' : 'AND'} ${name} ${op} ${arrMethod}(${this.pushValue(values)}) )`;
+			return this.where += `( ${name} ${nullOP} NULL ${arrMethod === 'ANY' ? 'OR' : 'AND'} ${renderListComparison(this.dialect, name, op, arrMethod, values, push)} )`;
 		}
 		// Array case
 		else
-			return this.where += `${name} ${op} ${arrMethod}(${this.pushValue(value)})`;
+			return this.where += renderListComparison(this.dialect, name, op, arrMethod, value, push);
 	}
 
 
@@ -424,6 +474,9 @@ export class WhereParser{
 		if (!match || !match.groups?.name)
 			return;
 
+		if(this.dialect !== 'postgres')
+			return postgresOnly(`full-text search on '${match.groups.name}'`);
+
 		this.from += `to_tsquery(${this.pushValue(value.language)}, ${this.pushValue(value.value)}) as ${match.groups.name.replace('.', '_')}_query, ts_rank_cd(${this.pushValue(value.weights ?? [0.1, 0.2, 0.4, 1.0])}, ${match.groups.name}, ${match.groups.name.replace('.', '_')}_query, ${value.flag ?? '32'}) AS ${match.groups.name.replace('.', '_')}_rank,`;
 		this.where += `${match.groups.name.replace('.', '_')}_query @@ ${match.groups.name}`;
 	}
@@ -445,11 +498,18 @@ export class WhereParser{
 		if(!match?.groups?.name) return;
 		const { opl, opr, name } = match.groups;
 
-		if      (this.matchSK('jsonbContainsL', opl)    && this.matchSK('jsonbContainsR', opr))    this.where += `${name} @> ${this.pushValue(value)}`;
-		else if (this.matchSK('jsonbContainedByL', opl) && this.matchSK('jsonbContainedByR', opr)) this.where += `${name} <@ ${this.pushValue(value)}`;
-		else if (this.matchSK('jsonbHasKeyL', opl)      && this.matchSK('jsonbHasKeyR', opr))      this.where += `${name} ? ${this.pushValue(value)}`;
-		else if (this.matchSK('jsonbHasAnyKeyL', opl)   && this.matchSK('jsonbHasAnyKeyR', opr))   this.where += `${name} ?| ${this.pushValue(value)}`;
-		else if (this.matchSK('jsonbHasAllKeysL', opl)  && this.matchSK('jsonbHasAllKeysR', opr))  this.where += `${name} ?& ${this.pushValue(value)}`;
+		let op : string | undefined;
+		if      (this.matchSK('jsonbContainsL', opl)    && this.matchSK('jsonbContainsR', opr))    op = '@>';
+		else if (this.matchSK('jsonbContainedByL', opl) && this.matchSK('jsonbContainedByR', opr)) op = '<@';
+		else if (this.matchSK('jsonbHasKeyL', opl)      && this.matchSK('jsonbHasKeyR', opr))      op = '?';
+		else if (this.matchSK('jsonbHasAnyKeyL', opl)   && this.matchSK('jsonbHasAnyKeyR', opr))   op = '?|';
+		else if (this.matchSK('jsonbHasAllKeysL', opl)  && this.matchSK('jsonbHasAllKeysR', opr))  op = '?&';
+		if(!op) return;
+
+		if(this.dialect !== 'postgres')
+			return postgresOnly(`JSONB operator ${op} on '${name}'`);
+
+		this.where += `${name} ${op} ${this.pushValue(value)}`;
 	}
 
 	private parseAND(key : string, value : any, depth : number){

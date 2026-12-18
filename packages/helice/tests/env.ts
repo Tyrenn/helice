@@ -47,3 +47,8 @@ export type Case = {
 	fn       : () => { query: string; args: any[] };
 	expected : { query: string; args: any[] };
 };
+
+/** Instance that declared SQLite Compatibility and renders SQLite. */
+export const sqliteHelice   = new Helice<BlogEnv>().compatibleWith('sqlite', { dialect: 'sqlite' });
+/** Same Compatibility, rendering PostgreSQL. */
+export const portableHelice = new Helice<BlogEnv>().compatibleWith('sqlite');

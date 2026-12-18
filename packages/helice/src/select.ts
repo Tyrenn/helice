@@ -1,9 +1,10 @@
 import { Field, FieldHasDuplicateAliases, FieldParser, SrcEnvFromField, TableFromField } from "./clauses/field.js";
-import { EnvironmentFromJoin, Join, JoinHasDuplicateAliases, JoinParser } from "./clauses/join.js";
+import { EnvironmentFromJoin, Join, JoinHasDuplicateAliases, JoinParser, RejectUnknownJoinKeys } from "./clauses/join.js";
 import { shiftParams, FlatEnv, FlatEnvKeys, StrictEnv } from "./clauses/common.js";
 import { In, buildInClauses } from "./clauses/in.js";
-import { EnvFromWhereRestrictionSpec, mergeWHEREAsAND, Where, WhereParser, WhereRestrictionSpec } from "./clauses/where.js";
+import { EnvFromWhereRestrictionSpec, mergeWHEREAsAND, RejectUnknownWhereKeys, Where, WhereObject, WhereParser, WhereRestrictionSpec } from "./clauses/where.js";
 import { OrderBy, OrderByParser } from "./clauses/orderby.js";
+import { COMPILE, Compiled, Dialect, EmbeddableIn, finalize, IsCompatible, OutputRow } from "./dialect.js";
 import { DefaultSyntaxKeys, SyntaxKeys, SyntaxKeysConstant } from "./syntaxkeys.js";
 import { Environment, MethodResultType, Obj, Simplify, Table } from "./types.js";
 
@@ -60,7 +61,15 @@ export class SelectQuery<
 > {
 
 	/** Phantom property: not present at runtime, only for type inference in `.with()`. */
-	declare readonly inferTableType: TableResult;
+	declare readonly inferTableType : OutputRow<TableResult, SK>;
+
+	/** Phantom: lets an embedding query (`.with()`) infer this query's shape. */
+	declare readonly cteInfer : { table: TableResult; accEnv: AccEnv; from: From; sk: SK; fieldScope: FieldScope };
+
+	/** Phantom: whether this query comes from an instance that declared Compatibility. */
+	declare readonly heliceCompatible : IsCompatible<SK>;
+
+	#dialect : Dialect;
 
 	#from       : string;
 	#sk         : SyntaxKeysConstant;
@@ -70,9 +79,10 @@ export class SelectQuery<
 	#limit      : number | undefined;
 	#orderBy    : OrderBy<AccEnv, From> | undefined;
 	#in  : In[] = [];
-	#ctes : Array<{ alias: string, preparedFn: (args?: any) => { query: string, args: any[] } }> = [];
+	#ctes : Array<{ alias: string, compile: Compiled }> = [];
 
-	constructor(from : From & string, sk : SyntaxKeysConstant = DefaultSyntaxKeys, preCTEs?: Array<{ alias: string, preparedFn: (args?: any) => { query: string, args: any[] } }>){
+	constructor(from : From & string, sk : SyntaxKeysConstant = DefaultSyntaxKeys, preCTEs?: Array<{ alias: string, compile: Compiled }>, dialect : Dialect = 'postgres'){
+		this.#dialect = dialect;
 		this.#from  = from;
 		this.#sk    = sk;
 		if(preCTEs?.length) this.#ctes = [...preCTEs];
@@ -88,10 +98,10 @@ export class SelectQuery<
 		CTEOpts       extends SelectPrepareOptions<CTEAccEnv>  = {}
 	>(
 		alias   : Alias,
-		cte     : Pick<SelectQuery<any, CTEAccEnv, CTETable, CTEFrom, CTESK, CTEFieldScope, any>, 'prepare'>,
+		cte     : Pick<SelectQuery<any, CTEAccEnv, CTETable, CTEFrom, CTESK, CTEFieldScope, any>, 'prepare' | 'cteInfer'> & EmbeddableIn<SK>,
 		options?: CTEOpts
 	){
-		this.#ctes.push({ alias, preparedFn: cte.prepare(options as any) });
+		this.#ctes.push({ alias, compile: (cte as any)[COMPILE](options) });
 		return (this as unknown) as MethodResultType<
 			SelectQuery<
 				Env & { [K in Alias]: CTETable },
@@ -119,7 +129,7 @@ export class SelectQuery<
 	 * Also detects duplicate aliases
 	 */
 	join<J extends Join<Env, AccEnv, SK>>(
-		join : [JoinHasDuplicateAliases<J, keyof AccEnv & string, SK>] extends [false] ? J : "[WARNING] : Duplicated Join Alias"
+		join : [JoinHasDuplicateAliases<J, keyof AccEnv & string, SK>] extends [false] ? J & RejectUnknownJoinKeys<J, Env, AccEnv, SK> : "[WARNING] : Duplicated Join Alias"
 	){
 		this.#join = join as J;
 		return (this as unknown) as MethodResultType<
@@ -128,10 +138,10 @@ export class SelectQuery<
 		>;
 	}
 
-	where<W extends Where<AccEnv, SK, From>>(
-		where : W
+	where<W extends Where<AccEnv, SK, From, Env>>(
+		where : W & RejectUnknownWhereKeys<W, WhereObject<AccEnv, SK, From, Env>, SK>
 	){
-		this.#where = where;
+		this.#where = where as Where<AccEnv, SK, From>;
 		return (this as unknown) as MethodResultType<SelectQuery<Env, AccEnv, TableResult, From, SK, FieldScope, CTEArgs>, typeof this, "where" | "join" | "with">;
 	}
 
@@ -151,27 +161,27 @@ export class SelectQuery<
 
 	in<Col extends FlatEnvKeys<AccEnv, From> & string>(
 		column   : Col,
-		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, From>[Col & keyof FlatEnv<AccEnv, From>]>, any, any>, 'prepare'>
+		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, From>[Col & keyof FlatEnv<AccEnv, From>]>, any, any>, 'prepare'> & EmbeddableIn<SK>
 	){
-		this.#in.push({ column, not: false, fn: (subquery as any).prepare() });
+		this.#in.push({ column, not: false, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<SelectQuery<Env, AccEnv, TableResult, From, SK, FieldScope, CTEArgs>, typeof this, "join" | "with">;
 	}
 
 	notIn<Col extends FlatEnvKeys<AccEnv, From> & string>(
 		column   : Col,
-		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, From>[Col & keyof FlatEnv<AccEnv, From>]>, any, any>, 'prepare'>
+		subquery : Pick<SelectQuery<any, any, Record<string, FlatEnv<AccEnv, From>[Col & keyof FlatEnv<AccEnv, From>]>, any, any>, 'prepare'> & EmbeddableIn<SK>
 	){
-		this.#in.push({ column, not: true, fn: (subquery as any).prepare() });
+		this.#in.push({ column, not: true, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<SelectQuery<Env, AccEnv, TableResult, From, SK, FieldScope, CTEArgs>, typeof this, "join" | "with">;
 	}
 
-	exists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'>){
-		this.#in.push({ not: false, fn: (subquery as any).prepare() });
+	exists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'> & EmbeddableIn<SK>){
+		this.#in.push({ not: false, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<SelectQuery<Env, AccEnv, TableResult, From, SK, FieldScope, CTEArgs>, typeof this, "join" | "with">;
 	}
 
-	notExists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'>){
-		this.#in.push({ not: true, fn: (subquery as any).prepare() });
+	notExists(subquery : Pick<SelectQuery<any, any, any, any, any>, 'prepare'> & EmbeddableIn<SK>){
+		this.#in.push({ not: true, fn: (subquery as any)[COMPILE]() });
 		return (this as unknown) as MethodResultType<SelectQuery<Env, AccEnv, TableResult, From, SK, FieldScope, CTEArgs>, typeof this, "join" | "with">;
 	}
 
@@ -196,7 +206,16 @@ export class SelectQuery<
 		executor? : (query: string, args: any[]) => Result
 	): (args?: SelectPrepareArgs<AccEnv, FieldScope, SK, Opts, From> & CTEArgs) => { query: string; args: any[] } | Result
 	{
-		return (args? : SelectPrepareArgs<AccEnv, FieldScope, SK, Opts, From> & CTEArgs) => {
+		const compile = this[COMPILE](options);
+		return (args? : any) => {
+			const result = finalize(compile(args, this.#dialect), this.#dialect);
+			return executor ? executor(result.query, result.args) : result;
+		};
+	}
+
+	/** @internal Compiles the query with `$n` placeholders, for the given dialect. Used by embedding queries. */
+	[COMPILE](options? : any) : Compiled {
+		return (args : any, dialect : Dialect) => {
 			const castedArgs = args;
 			const pretty     = true;
 
@@ -205,8 +224,8 @@ export class SelectQuery<
 			const cteArgs   : any[]    = [];
 			let   paramOffset          = 0;
 
-			for(const { alias, preparedFn } of this.#ctes){
-				const result     = preparedFn((castedArgs as any)?.[alias]);
+			for(const { alias, compile } of this.#ctes){
+				const result     = compile((castedArgs as any)?.[alias], dialect);
 				const shiftedSQL = shiftParams(result.query, paramOffset);
 				cteParts.push(`${alias} AS (\n${shiftedSQL}\n)`);
 				cteArgs.push(...result.args);
@@ -218,22 +237,22 @@ export class SelectQuery<
 			const effectiveField : Obj | string | string[] =
 				(options?.field && castedArgs?.field) ? castedArgs.field as any : this.#field as any;
 
-			const fieldParser = new FieldParser(this.#sk);
+			const fieldParser = new FieldParser(this.#sk, dialect);
 			fieldParser.parse(effectiveField);
 
 			// ── JOIN ─────────────────────────────────────────────────────────
 			// Join is always static (defined at build time), no runtime override.
-			const joinParser = new JoinParser(this.#sk);
+			const joinParser = new JoinParser(this.#sk, dialect);
 			if(this.#join)
 				joinParser.parse(this.#join as Obj, 1);
 
 			// ── IN subqueries ──────��──────────────────────────────────────────
 			const { sql: inSQL, args: inArgsList, nextIdx: inNextIdx } =
-				buildInClauses(this.#in, joinParser.idx, pretty);
+				buildInClauses(this.#in, joinParser.idx, pretty, dialect);
 
 			// ��─ WHERE ────────────��───────────────────────────────────────────
 			// Static where starts after join + IN parameters.
-			const whereParser = new WhereParser(this.#sk, pretty);
+			const whereParser = new WhereParser(this.#sk, pretty, dialect);
 			if(this.#where)
 				whereParser.parse(this.#where as Obj, inNextIdx);
 			else
@@ -244,7 +263,7 @@ export class SelectQuery<
 			let runtimeWhereValues : any[] = [];
 			let runtimeWhereFrom   = '';
 			if(options?.where && castedArgs?.where){
-				const runtimeParser = new WhereParser(this.#sk, pretty);
+				const runtimeParser = new WhereParser(this.#sk, pretty, dialect);
 				runtimeParser.parse(castedArgs.where as Obj, whereParser.idx);
 				runtimeWhereSQL    = runtimeParser.where;
 				runtimeWhereValues = runtimeParser.values;
@@ -289,7 +308,7 @@ export class SelectQuery<
 				query : fullSQL,
 				args  : [...cteArgs, ...joinParser.values, ...inArgsList, ...whereParser.values, ...runtimeWhereValues],
 			};
-			return executor ? executor(result.query, result.args) : result;
+			return result;
 		};
 	}
 

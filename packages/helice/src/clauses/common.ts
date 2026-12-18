@@ -1,4 +1,5 @@
 import { Column, Environment, Table } from "../types.js";
+import { replacePlaceholders } from "../dialect.js";
 
 
 /** --------- Type Prettifiers  ------------- */
@@ -22,7 +23,7 @@ import { Column, Environment, Table } from "../types.js";
 
 export function shiftParams(sql: string, offset: number): string {
 	if (offset === 0) return sql;
-	return sql.replace(/\$(\d+)/g, (_, n) => `$${parseInt(n) + offset}`);
+	return replacePlaceholders(sql, n => `$${n + offset}`);
 }
 
 

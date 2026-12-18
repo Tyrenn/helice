@@ -1,6 +1,7 @@
 import { Simplify, Environment, Obj, UnionToIntersection } from "../types.js";
 import { SyntaxKeys, DefaultSyntaxKeys, SyntaxKeysConstant } from "../syntaxkeys.js";
 import { FlatEnv, FlatEnvKeys, StrKeys } from "./common.js";
+import { AggregationFn, Dialect, postgresOnly } from "../dialect.js";
 
 
 /**=========================================================================
@@ -152,7 +153,7 @@ Using an aggregation fn adds a GROUP BY clause on the `group` columns.
 		OnlyOneTable extends keyof Env | undefined = undefined,
 		SK extends SyntaxKeys = DefaultSyntaxKeys
 	> = {
-		fn    : "json_agg" | "array_agg";
+		fn    : AggregationFn<SK>;
 		group?: FlatEnvKeys<Env, OnlyOneTable> | Array<FlatEnvKeys<Env, OnlyOneTable>>;
 		value : FlatEnvKeys<Env, OnlyOneTable> | FieldObjectForm<Env, OnlyOneTable, SK>;
 	};
@@ -379,10 +380,12 @@ export class FieldParser {
 	groupby : string = "";
 
 	readonly SK : SyntaxKeysConstant;
+	readonly dialect : Dialect;
 	readonly ALIAS_REGEX : RegExp;
 
-	constructor(sk : SyntaxKeysConstant){
-		this.SK = sk;
+	constructor(sk : SyntaxKeysConstant, dialect : Dialect = 'postgres'){
+		this.SK      = sk;
+		this.dialect = dialect;
 		this.ALIAS_REGEX = new RegExp(
 			`^(?<col>.+?)${sk['alias'].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?<alias>.+)$`
 		);
@@ -411,7 +414,15 @@ export class FieldParser {
 			if(obj[alias] === undefined) continue;
 			parts.push(`'${alias}', ${this.buildExprSQL(obj[alias])}`);
 		}
-		return `json_build_object(${parts.join(', ')})`;
+		return `${this.dialect === 'sqlite' ? 'json_object' : 'json_build_object'}(${parts.join(', ')})`;
+	}
+
+
+	/** SQL name of an aggregation function in the Output Dialect */
+	private aggFn(fn : 'json_agg' | 'array_agg') : string {
+		if(this.dialect === 'postgres') return fn;
+		if(fn === 'array_agg') return postgresOnly('array_agg');
+		return 'json_group_array';
 	}
 
 
@@ -427,7 +438,7 @@ export class FieldParser {
 			const inner = typeof value.value === 'string'
 				? value.value
 				: this.buildJsonBuildObjectSQL(value.value);
-			return `${value.fn}(${inner})`;
+			return `${this.aggFn(value.fn)}(${inner})`;
 		}
 		return 'NULL';
 	}
@@ -456,7 +467,7 @@ export class FieldParser {
 			? value.value
 			: this.buildJsonBuildObjectSQL(value.value);
 
-		this.appendSelect(`${value.fn}(${inner}) AS ${alias}`);
+		this.appendSelect(`${this.aggFn(value.fn)}(${inner}) AS ${alias}`);
 
 		if(value.group)
 			this.appendGroupBy(value.group);
@@ -508,115 +519,3 @@ export class FieldParser {
 		}
 	}
 }
-
-
-
-
-/* =========================================================================
-   =  TESTS
-   ========================================================================= */
-
-type Table1 = {
-	column1 : string;
-	column2 : number;
-	column3 : 'eee';
-	column4 : Array<string>;
-}
-
-type Table2 = {
-	column21 : number;
-	column22 : string;
-	column23 : "bbb";
-}
-
-type Table3 = {
-	column31 : Array<number>;
-	column32 : Array<string>;
-}
-
-type TestEnv = {
-	table1 : Table1;
-	table2 : Table2;
-	table3 : Table3;
-}
-
-// Simple column reference
-let f1 : Field<TestEnv> = {
-	"c1"    : "table1.column1",
-	"c2"    : "table1.column2",
-}
-
-// Scalar literals
-let f2 : Field<TestEnv> = {
-	"label" : "'Hello'",
-	"count" : 42,
-	"flag"  : true,
-}
-
-// Aggregation with single group column and single value column
-let f3 : Field<TestEnv> = {
-	"agg1" : {
-		fn    : "json_agg",
-		group : "table1.column3",
-		value : "table2.column21",
-	}
-}
-
-// Aggregation with multi-column group and nested object value
-let f4 : Field<TestEnv> = {
-	"agg2" : {
-		fn    : "array_agg",
-		group : ["table1.column1", "table1.column2"],
-		value : {
-			"v1" : "table1.column1",
-			"v2" : "table2.column22",
-		}
-	}
-}
-
-// json_build_object
-let f5 : Field<TestEnv> = {
-	"obj1" : {
-		fn    : "json_build_object",
-		value : {
-			"v1" : "table1.column1",
-			"v2" : "table2.column22",
-		}
-	}
-}
-
-// Raw SQL
-let f6 : Field<TestEnv> = {
-	"raw1" : {
-		fn    : "raw",
-		value : "COALESCE(table1.column1, '')",
-	}
-}
-
-// Mixed
-let f7 : Field<TestEnv> = {
-	"c1"   : "table1.column1",
-	"agg1" : {
-		fn    : "json_agg",
-		group : "table1.column3",
-		value : "table2.column21",
-	},
-	"obj1" : {
-		fn    : "json_build_object",
-		value : {
-			"v1" : "table1.column1",
-			"v2" : "table2.column22",
-		}
-	},
-	"raw1" : { fn: "raw", value: "NOW()" },
-}
-
-// Result type test
-type ResultF7 = TableFromField<TestEnv, typeof f7>;
-// Expected:
-// {
-//   c1   : string,
-//   agg1 : Array<number>,
-//   obj1 : { v1: string, v2: string },
-//   raw1 : any
-// }
